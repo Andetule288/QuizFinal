@@ -767,20 +767,29 @@
             recognition = new SpeechRecognition();
             recognition.lang = 'en-US';
             recognition.interimResults = true;
-            recognition.continuous = false;
+            // CHANGE THIS TO TRUE:
+            recognition.continuous = true; 
             
             recognition.onresult = (event) => {
+                // If the computer is talking or the user already answered, ignore the mic
+                if (isSpeaking || answered) return;
+
                 let finalTranscript = '';
                 for (let i = event.resultIndex; i < event.results.length; ++i) {
                     if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
                 }
                 const spokenText = finalTranscript || event.results[0][0].transcript;
-                document.getElementById('micStatus').textContent = spokenText || "Listening...";
-                matchSpokenToOption(spokenText);
+                
+                // Only update the UI and check the answer if we aren't in the middle of TTS
+                if (spokenText.trim() !== "") {
+                    document.getElementById('micStatus').textContent = spokenText;
+                    matchSpokenToOption(spokenText);
+                }
             };
 
-            recognition.onerror = () => { stopListening(); };
-            recognition.onend = () => { stopListening(); };
+            // Remove or comment out recognition.onend = () => { stopListening(); };
+            // We want it to stay running!
+            recognition.onerror = (e) => { console.log("Recognition Error", e); };
         }
 
         function toggleListening() {
@@ -973,6 +982,14 @@
             document.getElementById('totalQ').textContent = QUESTIONS.length;
             document.getElementById('liveScore').textContent = '0';
 
+            if (recognition && !isListening) {
+                try {
+                    recognition.start();
+                    isListening = true;
+                    document.getElementById('micBtn').classList.add('listening');
+                } catch(e) {}
+            }
+
             showScreen('quizScreen');
             loadQuestion();
         }
@@ -983,7 +1000,6 @@
         function loadQuestion() {
             answered = false;
             timeLeft = QUESTION_TIME;
-            stopListening(); // Reset voice listening when a new question loads
 
             const q = QUESTIONS[currentQuestion];
 
@@ -1075,7 +1091,6 @@
             if (answered) return;
             answered = true;
             clearInterval(timer);
-            stopListening(); // Disable voice listening once an answer is locked in
 
             const isCorrect = btn.dataset.correct === 'true';
             const timeUsed = QUESTION_TIME - timeLeft;
