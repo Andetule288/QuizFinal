@@ -767,28 +767,31 @@
             recognition = new SpeechRecognition();
             recognition.lang = 'en-US';
             recognition.interimResults = true;
-            // CHANGE THIS TO TRUE:
             recognition.continuous = true; 
             
             recognition.onresult = (event) => {
-                // If the computer is talking or the user already answered, ignore the mic
-                if (isSpeaking || answered) return;
+                // If user already answered, ignore
+                if (answered) return;
 
-                let finalTranscript = '';
+                let transcript = '';
                 for (let i = event.resultIndex; i < event.results.length; ++i) {
-                    if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
+                    transcript += event.results[i][0].transcript;
                 }
-                const spokenText = finalTranscript || event.results[0][0].transcript;
+                const spokenText = transcript.trim().toLowerCase();
                 
-                // Only update the UI and check the answer if we aren't in the middle of TTS
-                if (spokenText.trim() !== "") {
-                    document.getElementById('micStatus').textContent = spokenText;
+                if (spokenText !== "") {
+                    document.getElementById('micStatus').textContent = `Heard: "${spokenText}"`;
                     matchSpokenToOption(spokenText);
                 }
             };
 
-            // Remove or comment out recognition.onend = () => { stopListening(); };
-            // We want it to stay running!
+            recognition.onend = () => {
+                // If mic stops while we are still waiting for an answer, restart it
+                if (isListening && !answered) {
+                    try { recognition.start(); } catch(e) {}
+                }
+            };
+            
             recognition.onerror = (e) => { console.log("Recognition Error", e); };
         }
 
@@ -800,79 +803,52 @@
             if (isListening) { 
                 stopListening(); 
             } else { 
-                try {
-                    recognition.start(); 
-                    isListening = true; 
-                    document.getElementById('micBtn').classList.add('listening');
-                    document.getElementById('micStatus').textContent = "Listening...";
-                } catch(e) {}
+                startListening();
             }
         }
 
         function stopListening() {
-            if (isListening && recognition) { 
+            isListening = false;
+            if (recognition) { 
                 try { recognition.stop(); } catch(e){} 
             }
-            isListening = false;
             document.getElementById('micBtn').classList.remove('listening');
             document.getElementById('micStatus').textContent = "Tap to speak an answer (e.g., 'A', or 'The Sun')";
         }
 
         function startListening() {
-            if (!recognition || isListening || answered) return; 
+            if (!recognition || answered) return; 
             try {
                 recognition.start(); 
                 isListening = true; 
                 document.getElementById('micBtn').classList.add('listening');
                 document.getElementById('micStatus').textContent = "Listening...";
             } catch(e) {
-                console.error("Could not auto-start mic", e);
+                console.error("Could not start mic", e);
             }
         }
 
         function matchSpokenToOption(spoken) {
             if (!spoken || answered) return;
-            const nSpoken = spoken.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
             const btns = Array.from(document.querySelectorAll('.answer-btn'));
 
-            // 1. Direct Letter Match (e.g., "A", "Option B")
-            const letterMatch = nSpoken.match(/^(option\s*)?([a-d1-4])$/);
-            if (letterMatch) {
-                let char = letterMatch[2];
-                if (char === '1') char = 'a';
-                if (char === '2') char = 'b';
-                if (char === '3') char = 'c';
-                if (char === '4') char = 'd';
-                
-                const matchedBtn = btns.find(b => b.dataset.letter.toLowerCase() === char);
-                if (matchedBtn) { matchedBtn.click(); return; }
+            // 1. Direct Letter Match (e.g., "A", "I think it is B")
+            const letters = ['a', 'b', 'c', 'd'];
+            for (let l of letters) {
+                // Check if spoken text matches exactly or contains the letter as a distinct choice
+                if (spoken === l || spoken.startsWith(`${l} `) || spoken.endsWith(` ${l}`) || spoken.includes(` choice ${l}`)) {
+                    const btn = btns.find(b => b.dataset.letter.toLowerCase() === l);
+                    if (btn) { btn.click(); return; }
+                }
             }
 
-            // 2. Text Content Match
-            let bestBtn = null;
-            let maxScore = 0;
-
+            // 2. Text Content Match (e.g. user says the name of the planet)
             btns.forEach(btn => {
                 const optText = btn.dataset.text.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
-
-                if (nSpoken.includes(optText) || optText.includes(nSpoken)) {
-                    maxScore = 100;
-                    bestBtn = btn;
-                } else {
-                    const sW = nSpoken.split(' ');
-                    const oW = optText.split(' ');
-                    const common = sW.filter(w => oW.includes(w));
-                    const score = common.length / oW.length;
-                    if (score > 0.5 && score > maxScore) {
-                        maxScore = score;
-                        bestBtn = btn;
-                    }
+                if (spoken.includes(optText)) {
+                    btn.click();
                 }
             });
-
-            if (bestBtn) {
-                bestBtn.click();
-            }
         }
 
         // =============================================
@@ -932,27 +908,22 @@
                 utterance.lang = "en-US";
                 utterance.rate = 0.95;
                 utterance.pitch = 1.1;
+                
+                utterance.onstart = () => {
+                    isSpeaking = true;
+                    document.getElementById('speakingIndicator').style.display = 'flex';
+                };
+
                 utterance.onend = function() {
                     isSpeaking = false;
                     document.getElementById('speakingIndicator').style.display = 'none';
                     if (onEnd && typeof onEnd === 'function') {
-                        setTimeout(onEnd, 400);
+                        onEnd();
                     }
                 };
-                utterance.onerror = function() {
-                    isSpeaking = false;
-                    document.getElementById('speakingIndicator').style.display = 'none';
-                    if (onEnd && typeof onEnd === 'function') {
-                        setTimeout(onEnd, 400);
-                    }
-                };
-                isSpeaking = true;
-                document.getElementById('speakingIndicator').style.display = 'flex';
                 speechSynthesis.speak(utterance);
-            } else {
-                if (onEnd && typeof onEnd === 'function') {
-                    setTimeout(onEnd, 100);
-                }
+            } else if (onEnd) {
+                onEnd();
             }
         }
 
@@ -982,16 +953,10 @@
             document.getElementById('totalQ').textContent = QUESTIONS.length;
             document.getElementById('liveScore').textContent = '0';
 
-            if (recognition && !isListening) {
-                try {
-                    recognition.start();
-                    isListening = true;
-                    document.getElementById('micBtn').classList.add('listening');
-                } catch(e) {}
-            }
-
             showScreen('quizScreen');
             loadQuestion();
+            // Start the mic immediately on start button click (user gesture)
+            startListening();
         }
 
         // =============================================
@@ -1027,7 +992,6 @@
                 const label = String.fromCharCode(65 + displayIdx);
                 btn.innerHTML = `<span class="answer-label">${label}</span> ${ans.text}`;
                 
-                // Store text and letter for voice recognition algorithm
                 btn.dataset.correct = ans.isCorrect;
                 btn.dataset.text = ans.text;
                 btn.dataset.letter = label;
@@ -1037,9 +1001,8 @@
             });
 
             speak(q.question, () => {
-                    startListening();
-                    startTimer(); 
-                });
+                startTimer(); 
+            });
         }
 
         // =============================================
@@ -1067,19 +1030,13 @@
 
                 if (timeLeft <= 5) {
                     timerCircle.classList.add('danger');
-                    timerCircle.classList.remove('warning');
                 } else if (timeLeft <= 10) {
                     timerCircle.classList.add('warning');
-                    timerCircle.classList.remove('danger');
-                } else {
-                    timerCircle.classList.remove('warning', 'danger');
                 }
 
                 if (timeLeft <= 0) {
                     clearInterval(timer);
-                    if (!answered) {
-                        timeUp();
-                    }
+                    if (!answered) timeUp();
                 }
             }, 50);
         }
@@ -1111,8 +1068,7 @@
                 const timeFraction = timeLeft / QUESTION_TIME;
                 const timeBonus = Math.round(timeFraction * MAX_POINTS_PER_QUESTION * 0.7);
                 const basePoints = Math.round(MAX_POINTS_PER_QUESTION * 0.3);
-                const streakMultiplier = getStreakMultiplier();
-                const pointsEarned = Math.round((basePoints + timeBonus) * streakMultiplier);
+                const pointsEarned = Math.round((basePoints + timeBonus) * getStreakMultiplier());
 
                 score += pointsEarned;
                 document.getElementById('liveScore').textContent = score;
@@ -1128,14 +1084,10 @@
             }
         }
 
-        // =============================================
-        // Time Up
-        // =============================================
         function timeUp() {
             answered = true;
             streak = 0;
             answerTimes.push(QUESTION_TIME);
-            stopListening();
 
             const allBtns = document.querySelectorAll('.answer-btn');
             allBtns.forEach(b => {
@@ -1144,13 +1096,9 @@
             });
 
             const q = QUESTIONS[currentQuestion];
-            const correctAnswerText = q.answers[q.correct];
-            showFeedback(false, 0, q, correctAnswerText, true);
+            showFeedback(false, 0, q, q.answers[q.correct], true);
         }
 
-        // =============================================
-        // Streak Multiplier
-        // =============================================
         function getStreakMultiplier() {
             if (streak >= 10) return 3;
             if (streak >= 7) return 2.5;
@@ -1176,53 +1124,33 @@
             let displayText = '';
 
             if (correct) {
-                const messages = ['Amazing!', 'Correct!', 'Brilliant!', 'Superb!', 'Fantastic!'];
-                displayText = messages[Math.floor(Math.random() * messages.length)];
+                displayText = 'Correct!';
                 pointsEl.textContent = `+${points} points!`;
                 pointsEl.style.color = '#feca57';
+                streakEl.textContent = streak >= 3 ? `${streak} streak! ×${getStreakMultiplier()}!` : '';
 
-                if (streak >= 3) {
-                    streakEl.textContent = `${streak} streak! ×${getStreakMultiplier()} multiplier!`;
-                    streakEl.style.color = '#ff9ff3';
-                } else {
-                    streakEl.textContent = '';
-                }
-
-                const randomFactIdx = Math.floor(Math.random() * questionData.facts.length);
-                const randomFact = questionData.facts[randomFactIdx];
+                const randomFact = questionData.facts[Math.floor(Math.random() * questionData.facts.length)];
                 factText.textContent = randomFact;
-                factBox.style.display = 'block';
-
-                speechText = `${displayText} The answer is indeed correct. Here is a fun fact: ${randomFact}`;
+                speechText = `Correct! Here is a fact: ${randomFact}`;
             } else {
-                if (isTimeout) {
-                    displayText = "Time's up!";
-                } else {
-                    displayText = 'Incorrect!';
-                }
-                pointsEl.textContent = 'No points this time';
-                pointsEl.style.color = '#dfe6e9';
+                displayText = isTimeout ? "Time's up!" : 'Incorrect!';
+                pointsEl.textContent = 'No points';
                 streakEl.textContent = '';
-
+                
                 const correctAns = correctAnswerText || questionData.answers[questionData.correct];
-
-                const randomFactIdx = Math.floor(Math.random() * questionData.facts.length);
-                const randomFact = questionData.facts[randomFactIdx];
+                const randomFact = questionData.facts[Math.floor(Math.random() * questionData.facts.length)];
                 factText.textContent = randomFact;
-                factBox.style.display = 'block';
-
-                speechText = `${displayText} The correct answer was ${correctAns}. Here is a fun fact: ${randomFact}`;
+                speechText = `${displayText} The correct answer was ${correctAns}. ${randomFact}`;
             }
 
             textEl.textContent = displayText;
-
             speak(speechText, () => {
-                advanceToNext();
+                setTimeout(advanceToNext, 1000);
             });
         }
 
         function advanceToNext() {
-            hideFeedback();
+            document.getElementById('feedbackOverlay').classList.remove('active');
             currentQuestion++;
             if (currentQuestion < QUESTIONS.length) {
                 loadQuestion();
@@ -1231,20 +1159,12 @@
             }
         }
 
-        function hideFeedback() {
-            const overlay = document.getElementById('feedbackOverlay');
-            overlay.classList.remove('active', 'correct-bg', 'wrong-bg');
-            document.getElementById('speakingIndicator').style.display = 'none';
-        }
-
         // =============================================
         // Results
         // =============================================
         function showResults() {
+            stopListening();
             showScreen('resultsScreen');
-
-            const maxPossible = QUESTIONS.length * MAX_POINTS_PER_QUESTION * 3;
-            const percentage = (score / maxPossible) * 100;
 
             document.getElementById('finalScore').textContent = score;
             document.getElementById('statCorrect').textContent = `${correctCount}/${QUESTIONS.length}`;
@@ -1256,87 +1176,47 @@
             document.getElementById('statAvgTime').textContent = avgTime + 's';
 
             const stars = document.querySelectorAll('.star');
-            stars.forEach(s => s.classList.remove('earned'));
             let starCount = 0;
             if (correctCount > QUESTIONS.length * 0.3) starCount = 1;
             if (correctCount > QUESTIONS.length * 0.6) starCount = 2;
             if (correctCount > QUESTIONS.length * 0.85) starCount = 3;
 
-            for (let i = 0; i < starCount; i++) {
-                stars[i].classList.add('earned');
-            }
+            stars.forEach((s, i) => {
+                if (i < starCount) s.classList.add('earned');
+                else s.classList.remove('earned');
+            });
 
-            const title = document.getElementById('resultsTitle');
-            const trophy = document.getElementById('trophyIcon');
-            if (percentage >= 70) {
-                title.textContent = `Outstanding, ${playerName}!`;
-                trophy.textContent = '🏆';
-            } else if (percentage >= 40) {
-                title.textContent = `Great Job, ${playerName}!`;
-                trophy.textContent = '🥈';
-            } else {
-                title.textContent = `Keep Trying, ${playerName}!`;
-                trophy.textContent = '🥉';
-            }
-
-            if (starCount >= 2) {
-                launchConfetti();
-            }
+            if (starCount >= 2) launchConfetti();
         }
 
-        // =============================================
-        // Confetti
-        // =============================================
         function launchConfetti() {
-            const colors = ['#ff6b6b', '#feca57', '#48dbfb', '#ff9ff3', '#55efc4', '#a29bfe', '#fd79a8'];
-            for (let i = 0; i < 60; i++) {
-                const confetti = document.createElement('div');
-                confetti.className = 'confetti-piece';
-                confetti.style.left = Math.random() * 100 + 'vw';
-                confetti.style.background = colors[Math.floor(Math.random() * colors.length)];
-                confetti.style.borderRadius = Math.random() > 0.5 ? '50%' : '2px';
-                confetti.style.width = (Math.random() * 10 + 6) + 'px';
-                confetti.style.height = (Math.random() * 10 + 6) + 'px';
-                confetti.style.animation = `confettiFall ${Math.random() * 2 + 2}s ease-out forwards`;
-                confetti.style.animationDelay = Math.random() * 1.5 + 's';
-                document.body.appendChild(confetti);
-                setTimeout(() => confetti.remove(), 5000);
+            const colors = ['#ff6b6b', '#feca57', '#48dbfb', '#ff9ff3'];
+            for (let i = 0; i < 50; i++) {
+                const c = document.createElement('div');
+                c.className = 'confetti-piece';
+                c.style.left = Math.random() * 100 + 'vw';
+                c.style.background = colors[Math.floor(Math.random() * colors.length)];
+                c.style.width = '10px';
+                c.style.height = '10px';
+                c.style.animation = `confettiFall ${Math.random() * 2 + 2}s linear forwards`;
+                document.body.appendChild(c);
+                setTimeout(() => c.remove(), 4000);
             }
         }
 
-        // =============================================
-        // Restart / New Player
-        // =============================================
         function restartQuiz() {
             speechSynthesis.cancel();
-            isSpeaking = false;
-            document.getElementById('speakingIndicator').style.display = 'none';
-            currentQuestion = 0;
-            score = 0;
-            streak = 0;
-            bestStreak = 0;
-            correctCount = 0;
-            answerTimes = [];
-            document.getElementById('liveScore').textContent = '0';
-            showScreen('quizScreen');
-            loadQuestion();
+            startQuiz();
         }
 
         function changePlayer() {
             speechSynthesis.cancel();
-            isSpeaking = false;
-            document.getElementById('speakingIndicator').style.display = 'none';
-            document.getElementById('playerName').value = '';
             showScreen('welcomeScreen');
         }
 
-        // =============================================
-        // Event Listeners
-        // =============================================
         document.getElementById('startBtn').addEventListener('click', startQuiz);
         document.getElementById('restartBtn').addEventListener('click', restartQuiz);
         document.getElementById('changePlayerBtn').addEventListener('click', changePlayer);
-
         document.getElementById('playerName').addEventListener('keydown', (e) => {
             if (e.key === 'Enter') startQuiz();
         });
